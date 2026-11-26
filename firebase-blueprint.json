@@ -1,0 +1,638 @@
+{
+  "entities": {
+    "CjpUser": {
+      "title": "CjpUser",
+      "description": "Existing CJP Connect user account with role-based access control and organizational geography scope.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["national_admin", "zone_leader", "state_leader", "district_leader", "area_leader", "social_media_team", "member"] },
+        "helpdeskPermissions": { "type": "array", "description": "Bounded list of Janata Helpdesk permissions (max 10)." },
+        "zone": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "area": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "helpdeskPermissions", "active", "createdAt", "updatedAt"]
+    },
+    "OrgHierarchyNode": {
+      "title": "OrgHierarchyNode",
+      "description": "Existing CJP Connect National, Zone, State, District, and Area leadership hierarchy node.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "level": { "type": "string", "enum": ["national", "zone", "state", "district", "area"] },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameTe": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "leaderUid": { "type": "string", "maxLength": 128 },
+        "leaderName": { "type": "string", "maxLength": 120 },
+        "leaderRole": { "type": "string", "enum": ["national_admin", "zone_leader", "state_leader", "district_leader", "area_leader", "social_media_team"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "level", "name", "nameTe", "createdAt", "updatedAt"]
+    },
+    "CjpNotification": {
+      "title": "CjpNotification",
+      "description": "Existing CJP Connect platform notification document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "module": { "type": "string", "enum": ["cjp_connect", "janata_helpdesk"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "title", "body", "module", "read", "createdAt"]
+    },
+    "JhComplaint": {
+      "title": "JhComplaint",
+      "description": "Core public issue record stored without citizen PII (mobile/email isolated in jh_private_contacts).",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "title": { "type": "string", "minLength": 5, "maxLength": 180 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subcategoryId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "description": { "type": "string", "minLength": 15, "maxLength": 4000 },
+        "originalLanguage": { "type": "string", "enum": ["te", "en", "hi"] },
+        "urgency": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "zone": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "constituency": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mandal": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "villageLocality": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "locality": { "type": "string", "maxLength": 120 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted", "under_review", "additional_info_required", "verified", "rejected", "duplicate",
+            "assigned", "raised_with_authorities", "representation_submitted", "awaiting_official_response",
+            "followup_in_progress", "action_reported_by_authority", "resolved_with_evidence", "closed",
+            "approved", "in_progress", "awaiting_authority", "resolved", "reopened", "on_hold"
+          ]
+        },
+        "moderationStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "routingStatus": { "type": "string", "enum": ["routed", "unassigned", "escalated"] },
+        "isPublic": { "type": "boolean" },
+        "publicPublicationConsent": { "type": "boolean" },
+        "privacyConsent": { "type": "boolean" },
+        "trackingCodeHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "assignedToUid": { "type": "string", "maxLength": 128 },
+        "assignedLeaderName": { "type": "string", "maxLength": 120 },
+        "assignedRole": { "type": "string", "maxLength": 40 },
+        "stateLeaderUid": { "type": "string", "maxLength": 128 },
+        "districtLeaderUid": { "type": "string", "maxLength": 128 },
+        "areaLeaderUid": { "type": "string", "maxLength": 128 },
+        "officialGovTrackRef": { "type": "string", "maxLength": 120 },
+        "officialGovDepartment": { "type": "string", "maxLength": 160 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "verificationNotes": { "type": "string", "maxLength": 1500 },
+        "raisedWithAuthoritiesAt": { "type": "string", "format": "date-time" },
+        "representationSubmittedAt": { "type": "string", "format": "date-time" },
+        "authorityAcknowledgedAt": { "type": "string", "format": "date-time" },
+        "authorityActionReportedAt": { "type": "string", "format": "date-time" },
+        "socialPublicationUrl": { "type": "string", "maxLength": 400 },
+        "correctionOrTakedownNote": { "type": "string", "maxLength": 1000 },
+        "escalationLevel": { "type": "number" },
+        "nextFollowUpDate": { "type": "string", "maxLength": 32 },
+        "overdueFollowUpAt": { "type": "string", "format": "date-time" },
+        "resolutionSummary": { "type": "string", "maxLength": 2000 },
+        "duplicateOfComplaintId": { "type": "string", "maxLength": 32 },
+        "attachmentCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "complaintId", "title", "categoryId", "subcategoryId", "description", "originalLanguage",
+        "urgency", "zone", "state", "district", "constituency", "mandal", "villageLocality",
+        "status", "moderationStatus", "isPublic", "publicPublicationConsent", "privacyConsent",
+        "trackingCodeHash", "escalationLevel", "attachmentCount", "createdAt", "updatedAt"
+      ]
+    },
+    "JhTrackingSnapshot": {
+      "title": "JhTrackingSnapshot",
+      "description": "HMAC-keyed PII-free citizen tracking snapshot stored under jh_complaints/{complaintId}/tracking/{trackingHash}.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "title": { "type": "string", "minLength": 5, "maxLength": 180 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "mandal": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "villageLocality": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted", "under_review", "additional_info_required", "verified", "rejected", "duplicate",
+            "assigned", "raised_with_authorities", "representation_submitted", "awaiting_official_response",
+            "followup_in_progress", "action_reported_by_authority", "resolved_with_evidence", "closed",
+            "approved", "in_progress", "awaiting_authority", "resolved", "reopened", "on_hold"
+          ]
+        },
+        "moderationStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "isPublic": { "type": "boolean" },
+        "urgency": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "assignedLeaderName": { "type": "string", "maxLength": 120 },
+        "officialGovTrackRef": { "type": "string", "maxLength": 120 },
+        "officialGovDepartment": { "type": "string", "maxLength": 160 },
+        "socialPublicationUrl": { "type": "string", "maxLength": 400 },
+        "latestUpdateMessage": { "type": "string", "maxLength": 1000 },
+        "resolutionSummary": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "title", "categoryId", "district", "mandal", "villageLocality", "status", "moderationStatus", "isPublic", "urgency", "createdAt", "updatedAt"]
+    },
+    "JhPrivateContact": {
+      "title": "JhPrivateContact",
+      "description": "Strictly isolated citizen PII (name, mobile, email, verification state). Never exposed to public clients.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "citizenName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "mobileNumber": { "type": "string", "minLength": 10, "maxLength": 16, "pattern": "^[0-9+]{10,16}$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "otpVerified": { "type": "boolean" },
+        "privacyConsent": { "type": "boolean" },
+        "publicPublicationConsent": { "type": "boolean" },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "zone": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "citizenName", "mobileNumber", "otpVerified", "privacyConsent", "publicPublicationConsent", "district", "state", "zone", "createdAt"]
+    },
+    "JhPublication": {
+      "title": "JhPublication",
+      "description": "Explicitly whitelisted Public Complaint DTO for the Public Issue Tracker. Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "title": { "type": "string", "minLength": 5, "maxLength": 180 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "subcategoryId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "publicDescription": { "type": "string", "minLength": 15, "maxLength": 4000 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "mandal": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "villageLocality": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "urgency": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "verified", "assigned", "raised_with_authorities", "representation_submitted",
+            "awaiting_official_response", "followup_in_progress", "action_reported_by_authority",
+            "resolved_with_evidence", "closed",
+            "approved", "in_progress", "awaiting_authority", "resolved", "reopened", "on_hold"
+          ]
+        },
+        "officialGovTrackRef": { "type": "string", "maxLength": 120 },
+        "officialGovDepartment": { "type": "string", "maxLength": 160 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "raisedWithAuthoritiesAt": { "type": "string", "format": "date-time" },
+        "representationSubmittedAt": { "type": "string", "format": "date-time" },
+        "authorityAcknowledgedAt": { "type": "string", "format": "date-time" },
+        "authorityActionReportedAt": { "type": "string", "format": "date-time" },
+        "socialPublicationUrl": { "type": "string", "maxLength": 400 },
+        "correctionOrTakedownNote": { "type": "string", "maxLength": 1000 },
+        "latestPublicUpdate": { "type": "string", "maxLength": 1000 },
+        "resolutionSummary": { "type": "string", "maxLength": 2000 },
+        "publishedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["complaintId", "title", "categoryId", "subcategoryId", "publicDescription", "state", "district", "mandal", "villageLocality", "urgency", "status", "publishedByUid", "submittedAt", "publishedAt", "updatedAt"]
+    },
+    "JhComplaintUpdate": {
+      "title": "JhComplaintUpdate",
+      "description": "Chronological timeline update distinguishing verification, public raising, official representations, government responses, and internal notes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "type": { "type": "string", "enum": ["submission", "status_change", "verification", "cjp_followup", "raised_publicly", "official_gov_filing", "official_response", "info_request", "escalation", "resolution", "reopen", "correction_takedown", "internal_note"] },
+        "fromStatus": { "type": "string", "maxLength": 40 },
+        "toStatus": { "type": "string", "maxLength": 40 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "isPublic": { "type": "boolean" },
+        "officialRefNumber": { "type": "string", "maxLength": 120 },
+        "officialDepartment": { "type": "string", "maxLength": 160 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "complaintId", "type", "message", "isPublic", "authorName", "authorRole", "createdAt"]
+    },
+    "JhAssignment": {
+      "title": "JhAssignment",
+      "description": "Leadership assignment and reassignment history for a grievance.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "assignedToUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedToName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "assignedRole": { "type": "string", "enum": ["national_admin", "zone_leader", "state_leader", "district_leader", "area_leader", "social_media_team"] },
+        "assignedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "complaintId", "assignedToUid", "assignedToName", "assignedRole", "assignedByUid", "assignedByName", "state", "district", "createdAt"]
+    },
+    "JhAttachment": {
+      "title": "JhAttachment",
+      "description": "Validated photo, document, video, or verified resolution evidence metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "sizeBytes": { "type": "number" },
+        "kind": { "type": "string", "enum": ["photo", "document", "video", "resolution_evidence"] },
+        "storagePath": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "downloadUrl": { "type": "string", "maxLength": 1000 },
+        "isPublicApproved": { "type": "boolean" },
+        "isResolutionEvidence": { "type": "boolean" },
+        "uploadedByType": { "type": "string", "enum": ["citizen", "leader"] },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "complaintId", "fileName", "mimeType", "sizeBytes", "kind", "storagePath", "isPublicApproved", "isResolutionEvidence", "uploadedByType", "createdAt"]
+    },
+    "JhCategory": {
+      "title": "JhCategory",
+      "description": "Configurable public issue department categories and subcategories.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameTe": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameEn": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "nameHi": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subcategories": { "type": "array", "description": "Bounded list of subcategories (max 20)." },
+        "active": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameTe", "nameEn", "nameHi", "subcategories", "active", "sortOrder", "updatedAt"]
+    },
+    "JhNotification": {
+      "title": "JhNotification",
+      "description": "Helpdesk event notification record for citizens and CJP leaders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "eventType": { "type": "string", "enum": ["submission_ack", "publication_approved", "assigned", "status_changed", "info_request", "raised_with_authorities", "govt_response", "resolved", "reopened", "escalation_alert", "deadline_approaching", "overdue_alert"] },
+        "recipientType": { "type": "string", "enum": ["citizen", "leader"] },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "channel": { "type": "string", "enum": ["in_app", "sms", "whatsapp"] },
+        "titleTe": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "messageTe": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "titleEn": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "messageEn": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "deliveryStatus": { "type": "string", "enum": ["queued", "sent", "skipped_unconfigured", "failed"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "complaintId", "eventType", "recipientType", "channel", "titleTe", "messageTe", "titleEn", "messageEn", "deliveryStatus", "read", "createdAt"]
+    },
+    "JhAuditLog": {
+      "title": "JhAuditLog",
+      "description": "Append-only immutable audit log for all administrative, verification, social publication, official response, and campaign actions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "fromState": { "type": "string", "maxLength": 40 },
+        "toState": { "type": "string", "maxLength": 40 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "complaintId", "action", "actorRole", "details", "createdAt"]
+    },
+    "JhSetting": {
+      "title": "JhSetting",
+      "description": "Module-wide Janata Helpdesk SLA, moderation, and escalation settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "defaultLanguage": { "type": "string", "enum": ["te", "en", "hi"] },
+        "autoModerationRequired": { "type": "boolean" },
+        "maxAttachmentsPerComplaint": { "type": "number" },
+        "slaHoursLow": { "type": "number" },
+        "slaHoursMedium": { "type": "number" },
+        "slaHoursHigh": { "type": "number" },
+        "slaHoursCritical": { "type": "number" },
+        "unacceptedEscalationHours": { "type": "number" },
+        "localFollowUpOverdueHours": { "type": "number" },
+        "districtFollowUpOverdueHours": { "type": "number" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "defaultLanguage", "autoModerationRequired", "maxAttachmentsPerComplaint", "slaHoursLow", "slaHoursMedium", "slaHoursHigh", "slaHoursCritical", "updatedByUid", "updatedAt"]
+    },
+    "JhDepartmentDirectoryEntry": {
+      "title": "JhDepartmentDirectoryEntry",
+      "description": "Verified Government Department Guidance entry with configurable verified official social media handles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "subcategoryId": { "type": "string", "maxLength": 64 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "departmentNameEn": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "departmentNameTe": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "authorityTitleEn": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "authorityTitleTe": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "grievanceScopeEn": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "grievanceScopeTe": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "officialPortalUrl": { "type": "string", "maxLength": 300 },
+        "officialHelpline": { "type": "string", "maxLength": 80 },
+        "officialEmail": { "type": "string", "maxLength": 180 },
+        "officialSocialHandles": { "type": "array", "description": "Bounded list of admin-verified official social accounts (max 8)." },
+        "requiredDocuments": { "type": "array", "description": "Bounded list of standard documents (max 10)." },
+        "instructionsTe": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "instructionsEn": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "verifiedDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "categoryId", "state", "departmentNameEn", "departmentNameTe", "authorityTitleEn", "authorityTitleTe", "grievanceScopeEn", "grievanceScopeTe", "requiredDocuments", "instructionsTe", "instructionsEn", "verifiedDate", "active", "updatedAt"]
+    },
+    "JhDepartmentFollowup": {
+      "title": "JhDepartmentFollowup",
+      "description": "Structured government department representation, contact, and response record logged by CJP leaders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "officeName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "officerDesignation": { "type": "string", "maxLength": 120 },
+        "contactDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "contactMethod": { "type": "string", "enum": ["telephone", "in_person", "official_letter", "email", "govt_portal", "social_media", "other"] },
+        "officialReferenceNumber": { "type": "string", "maxLength": 120 },
+        "representationDetails": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "responseReceived": { "type": "string", "maxLength": 2000 },
+        "nextFollowUpDate": { "type": "string", "maxLength": 32 },
+        "isPublic": { "type": "boolean" },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recordedByRole": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "zone": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "complaintId", "departmentName", "officeName", "contactDate", "contactMethod", "representationDetails", "isPublic", "recordedByUid", "recordedByName", "recordedByRole", "zone", "state", "district", "createdAt"]
+    },
+    "JhSocialPost": {
+      "title": "JhSocialPost",
+      "description": "CJP Social Media Desk record for verified public issues with mandatory human approval prior to publication.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "templateType": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "platform": { "type": "string", "enum": ["x", "facebook", "instagram", "whatsapp_channel", "youtube", "other"] },
+        "contentTe": { "type": "string", "minLength": 10, "maxLength": 3000 },
+        "contentEn": { "type": "string", "minLength": 10, "maxLength": 3000 },
+        "officialLetterDraft": { "type": "string", "maxLength": 4000 },
+        "taggedDepartmentName": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "taggedAccounts": { "type": "array", "description": "Bounded list of verified official social accounts tagged (max 10)." },
+        "approvedPhotoUrls": { "type": "array", "description": "Bounded list of moderated public photo URLs (max 5)." },
+        "status": { "type": "string", "enum": ["draft", "awaiting_approval", "approved", "published", "followup_draft", "archived"] },
+        "isFollowUp": { "type": "boolean" },
+        "approvalRequired": { "type": "boolean" },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "publicationUrl": { "type": "string", "maxLength": 400 },
+        "publishedChannel": { "type": "string", "maxLength": 80 },
+        "submissionReference": { "type": "string", "maxLength": 120 },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "zone": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "complaintId", "categoryId", "templateType", "platform", "contentTe", "contentEn", "taggedDepartmentName", "taggedAccounts", "approvedPhotoUrls", "status", "isFollowUp", "approvalRequired", "zone", "state", "district", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "JhOfficialResponse": {
+      "title": "JhOfficialResponse",
+      "description": "Structured government authority acknowledgement, reported action, or independently verified resolution record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "departmentName": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "authorityName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "responseStage": { "type": "string", "enum": ["acknowledged", "action_reported", "resolved_verified", "clarification"] },
+        "responseDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "responseSummaryTe": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "responseSummaryEn": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "officialReferenceNumber": { "type": "string", "maxLength": 120 },
+        "sourceUrl": { "type": "string", "maxLength": 400 },
+        "isPublic": { "type": "boolean" },
+        "independentlyVerified": { "type": "boolean" },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "recordedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "zone": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "complaintId", "departmentName", "authorityName", "responseStage", "responseDate", "responseSummaryTe", "responseSummaryEn", "isPublic", "independentlyVerified", "recordedByUid", "recordedByName", "zone", "state", "district", "createdAt"]
+    },
+    "JhCampaign": {
+      "title": "JhCampaign",
+      "description": "CJP Public Campaign (ప్రజల సమస్యలు – మా స్వరం) created from verified public issues with moderator approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "titleTe": { "type": "string", "minLength": 4, "maxLength": 180 },
+        "titleEn": { "type": "string", "minLength": 4, "maxLength": 180 },
+        "descriptionTe": { "type": "string", "minLength": 10, "maxLength": 2500 },
+        "descriptionEn": { "type": "string", "minLength": 10, "maxLength": 2500 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "affectedStates": { "type": "array", "description": "Bounded list of states (max 10)." },
+        "affectedDistricts": { "type": "array", "description": "Bounded list of districts (max 25)." },
+        "relatedComplaintCount": { "type": "number" },
+        "responsibleLeaderUid": { "type": "string", "maxLength": 128 },
+        "responsibleLeaderName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "responsibleRole": { "type": "string", "maxLength": 40 },
+        "representationsCount": { "type": "number" },
+        "governmentResponseSummary": { "type": "string", "maxLength": 1500 },
+        "latestPublicUpdate": { "type": "string", "maxLength": 1000 },
+        "status": {
+          "type": "string",
+          "enum": ["proposed", "under_verification", "approved", "active", "awaiting_govt_response", "progress_recorded", "completed", "archived"]
+        },
+        "moderatorApproved": { "type": "boolean" },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "titleTe", "titleEn", "descriptionTe", "descriptionEn", "categoryId", "affectedStates", "affectedDistricts", "relatedComplaintCount", "responsibleLeaderName", "representationsCount", "status", "moderatorApproved", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "JhCampaignComplaint": {
+      "title": "JhCampaignComplaint",
+      "description": "Link record connecting a verified complaint to a CJP Public Campaign.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "campaignId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "complaintId": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^CJP-JH-[0-9]{4}-[0-9]{6}$" },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "verificationNote": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "campaignId", "complaintId", "addedByUid", "createdAt"]
+    },
+    "JhWeeklyReport": {
+      "title": "JhWeeklyReport",
+      "description": "Weekly CJP Public Issue Programme accountability report.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "weekLabel": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "periodStart": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "periodEnd": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "scopeState": { "type": "string", "maxLength": 80 },
+        "scopeDistrict": { "type": "string", "maxLength": 80 },
+        "issuesReceived": { "type": "number" },
+        "issuesVerified": { "type": "number" },
+        "issuesAssigned": { "type": "number" },
+        "representationsSubmitted": { "type": "number" },
+        "officialResponsesReceived": { "type": "number" },
+        "issuesResolvedWithEvidence": { "type": "number" },
+        "issuesAwaitingAction": { "type": "number" },
+        "summaryTe": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "summaryEn": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "published": { "type": "boolean" },
+        "publishedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publishedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "weekLabel", "periodStart", "periodEnd", "issuesReceived", "issuesVerified", "issuesAssigned", "representationsSubmitted", "officialResponsesReceived", "issuesResolvedWithEvidence", "issuesAwaitingAction", "summaryTe", "summaryEn", "published", "publishedByUid", "publishedByName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/CjpUser" },
+      "description": "Existing CJP Connect user profile and RBAC assignments."
+    },
+    "/org_hierarchy/{nodeId}": {
+      "schema": { "$ref": "#/entities/OrgHierarchyNode" },
+      "description": "Existing CJP Connect National-to-Area organizational hierarchy."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/CjpNotification" },
+      "description": "Existing CJP Connect in-app notification feed."
+    },
+    "/jh_complaints/{complaintId}": {
+      "schema": { "$ref": "#/entities/JhComplaint" },
+      "description": "Core Janata Helpdesk grievances (PII isolated separately)."
+    },
+    "/jh_complaints/{complaintId}/tracking/{trackingHash}": {
+      "schema": { "$ref": "#/entities/JhTrackingSnapshot" },
+      "description": "HMAC-keyed citizen tracking view preventing IDOR and enumeration."
+    },
+    "/jh_private_contacts/{complaintId}": {
+      "schema": { "$ref": "#/entities/JhPrivateContact" },
+      "description": "Isolated private citizen contact details (mobile, email, OTP proof)."
+    },
+    "/jh_publications/{complaintId}": {
+      "schema": { "$ref": "#/entities/JhPublication" },
+      "description": "Whitelisted public complaint directory DTOs approved by moderators."
+    },
+    "/jh_complaint_updates/{updateId}": {
+      "schema": { "$ref": "#/entities/JhComplaintUpdate" },
+      "description": "Chronological timeline updates (public follow-ups vs internal notes)."
+    },
+    "/jh_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/JhAssignment" },
+      "description": "Leadership assignment and reassignment records."
+    },
+    "/jh_attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/JhAttachment" },
+      "description": "Validated evidence attachments with moderation approval flag."
+    },
+    "/jh_categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/JhCategory" },
+      "description": "Configurable 6-department multilingual grievance taxonomy."
+    },
+    "/jh_notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/JhNotification" },
+      "description": "Janata Helpdesk event notification log."
+    },
+    "/jh_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/JhAuditLog" },
+      "description": "Append-only immutable audit trail."
+    },
+    "/jh_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/JhSetting" },
+      "description": "Janata Helpdesk SLA, escalation, and moderation settings."
+    },
+    "/jh_department_directory/{entryId}": {
+      "schema": { "$ref": "#/entities/JhDepartmentDirectoryEntry" },
+      "description": "Verified Government Department Guidance Directory for citizens and verified social accounts."
+    },
+    "/jh_department_followups/{followupId}": {
+      "schema": { "$ref": "#/entities/JhDepartmentFollowup" },
+      "description": "Structured government department contact, representation, and response history."
+    },
+    "/jh_social_posts/{postId}": {
+      "schema": { "$ref": "#/entities/JhSocialPost" },
+      "description": "CJP Social Media Desk posts with mandatory human approval gate before publication."
+    },
+    "/jh_official_responses/{responseId}": {
+      "schema": { "$ref": "#/entities/JhOfficialResponse" },
+      "description": "Government authority acknowledgements, reported actions, and independently verified resolutions."
+    },
+    "/jh_campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/JhCampaign" },
+      "description": "CJP Public Campaigns created from verified issues."
+    },
+    "/jh_campaign_complaints/{linkId}": {
+      "schema": { "$ref": "#/entities/JhCampaignComplaint" },
+      "description": "Many-to-many link between verified complaints and public campaigns."
+    },
+    "/jh_weekly_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/JhWeeklyReport" },
+      "description": "Published weekly accountability summaries."
+    }
+  }
+}

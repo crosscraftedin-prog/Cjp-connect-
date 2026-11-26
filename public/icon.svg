@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#162642"/>
+  <g transform="translate(56, 56) scale(0.78)">
+    <!-- Rising Sun -->
+    <path d="M180 190 A76 76 0 0 1 332 190 Z" fill="#E67E22"/>
+    <g stroke="#F1C40F" stroke-width="12" stroke-linecap="round">
+      <line x1="256" y1="68" x2="256" y2="104"/>
+      <line x1="184" y1="88" x2="202" y2="118"/>
+      <line x1="328" y1="88" x2="310" y2="118"/>
+      <line x1="130" y1="136" x2="162" y2="154"/>
+      <line x1="382" y1="136" x2="350" y2="154"/>
+    </g>
+    <!-- Pillars -->
+    <rect x="96" y="216" width="320" height="16" rx="4" fill="#F1C40F"/>
+    <rect x="116" y="244" width="36" height="164" rx="4" fill="#E6B84C"/>
+    <rect x="360" y="244" width="36" height="164" rx="4" fill="#E6B84C"/>
+    <rect x="96" y="416" width="320" height="20" rx="4" fill="#F1C40F"/>
+    <!-- Civic Torch / Open Hands -->
+    <path d="M256 248 C236 278 232 308 256 326 C280 308 276 278 256 248 Z" fill="#E67E22"/>
+    <path d="M196 310 C196 362 224 396 250 404 L250 364 C232 356 220 338 220 310 Z" fill="#F1C40F"/>
+    <path d="M316 310 C316 362 288 396 262 404 L262 364 C280 356 292 338 292 310 Z" fill="#F1C40F"/>
+  </g>
+</svg>

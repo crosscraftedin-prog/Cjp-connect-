@@ -1,0 +1,1241 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidComplaintId(id) {
+      return id is string && id.size() >= 14 && id.size() <= 32 && id.matches('^CJP-JH-[0-9]{4}-[0-9]{6}$');
+    }
+
+    function isValidTrackingHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email == 'crosscraftedin@gmail.com';
+    }
+
+    function userProfileExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isNationalAdmin() {
+      return isBootstrappedAdmin() || (
+        userProfileExists() &&
+        userProfile().active == true &&
+        userProfile().role == 'national_admin'
+      );
+    }
+
+    function isLeader() {
+      return isBootstrappedAdmin() || (
+        userProfileExists() &&
+        userProfile().active == true &&
+        userProfile().role in ['national_admin', 'zone_leader', 'state_leader', 'district_leader', 'area_leader', 'social_media_team']
+      );
+    }
+
+    function hasHelpdeskPermission(perm) {
+      return isNationalAdmin() || (
+        isLeader() &&
+        perm in userProfile().helpdeskPermissions
+      );
+    }
+
+    function canAccessGeography(zoneVal, stateVal, districtVal) {
+      return isNationalAdmin() || (
+        isLeader() && (
+          (userProfile().role == 'zone_leader' && userProfile().zone == zoneVal) ||
+          (userProfile().role == 'state_leader' && userProfile().state == stateVal) ||
+          (userProfile().role == 'district_leader' && userProfile().district == districtVal) ||
+          (userProfile().role == 'area_leader' && userProfile().district == districtVal) ||
+          (userProfile().role == 'social_media_team' && (
+            (!('state' in userProfile()) || userProfile().state == '' || userProfile().state == stateVal) &&
+            (!('district' in userProfile()) || userProfile().district == '' || userProfile().district == districtVal)
+          ))
+        )
+      );
+    }
+
+    function isValidComplaintStatus(status) {
+      return status in [
+        'submitted', 'under_review', 'additional_info_required', 'verified', 'rejected', 'duplicate',
+        'assigned', 'raised_with_authorities', 'representation_submitted', 'awaiting_official_response',
+        'followup_in_progress', 'action_reported_by_authority', 'resolved_with_evidence', 'closed',
+        'approved', 'in_progress', 'awaiting_authority', 'resolved', 'reopened', 'on_hold'
+      ];
+    }
+
+    function isValidPublicStatus(status) {
+      return status in [
+        'verified', 'assigned', 'raised_with_authorities', 'representation_submitted',
+        'awaiting_official_response', 'followup_in_progress', 'action_reported_by_authority',
+        'resolved_with_evidence', 'closed',
+        'approved', 'in_progress', 'awaiting_authority', 'resolved', 'reopened', 'on_hold'
+      ];
+    }
+
+    // --- Validation Blueprints (Pillar 2: Anti-Update-Gap) ---
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'helpdeskPermissions', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'helpdeskPermissions', 'zone', 'state', 'district', 'area', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role in ['national_admin', 'zone_leader', 'state_leader', 'district_leader', 'area_leader', 'social_media_team', 'member']
+        && data.helpdeskPermissions is list && data.helpdeskPermissions.size() <= 10
+        && (data.helpdeskPermissions.size() == 0 || data.helpdeskPermissions[0] is string)
+        && (!('zone' in data) || (data.zone is string && data.zone.size() <= 80))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 80))
+        && (!('district' in data) || (data.district is string && data.district.size() <= 80))
+        && (!('area' in data) || (data.area is string && data.area.size() <= 120))
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrgNode(data) {
+      return data.keys().hasAll(['id', 'level', 'name', 'nameTe', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'level', 'name', 'nameTe', 'parentId', 'state', 'district', 'leaderUid', 'leaderName', 'leaderRole', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.level in ['national', 'zone', 'state', 'district', 'area']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.nameTe is string && data.nameTe.size() >= 1 && data.nameTe.size() <= 120
+        && (!('parentId' in data) || (data.parentId is string && data.parentId.size() <= 128))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 80))
+        && (!('district' in data) || (data.district is string && data.district.size() <= 80))
+        && (!('leaderUid' in data) || (data.leaderUid is string && data.leaderUid.size() <= 128))
+        && (!('leaderName' in data) || (data.leaderName is string && data.leaderName.size() <= 120))
+        && (!('leaderRole' in data) || data.leaderRole in ['national_admin', 'zone_leader', 'state_leader', 'district_leader', 'area_leader', 'social_media_team'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCjpNotification(data) {
+      return data.keys().hasAll(['id', 'recipientUid', 'title', 'body', 'module', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'recipientUid', 'title', 'body', 'module', 'referenceId', 'read', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.recipientUid)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 500
+        && data.module in ['cjp_connect', 'janata_helpdesk']
+        && (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128))
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll([
+          'complaintId', 'title', 'categoryId', 'subcategoryId', 'description', 'originalLanguage',
+          'urgency', 'zone', 'state', 'district', 'constituency', 'mandal', 'villageLocality',
+          'status', 'moderationStatus', 'isPublic', 'publicPublicationConsent', 'privacyConsent',
+          'trackingCodeHash', 'escalationLevel', 'attachmentCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'complaintId', 'title', 'categoryId', 'subcategoryId', 'description', 'originalLanguage',
+          'urgency', 'zone', 'state', 'district', 'constituency', 'mandal', 'villageLocality',
+          'locality', 'latitude', 'longitude', 'status', 'moderationStatus', 'routingStatus',
+          'isPublic', 'publicPublicationConsent', 'privacyConsent', 'trackingCodeHash',
+          'assignedToUid', 'assignedLeaderName', 'assignedRole',
+          'stateLeaderUid', 'districtLeaderUid', 'areaLeaderUid',
+          'officialGovTrackRef', 'officialGovDepartment',
+          'verifiedAt', 'verifiedByUid', 'verificationNotes',
+          'raisedWithAuthoritiesAt', 'representationSubmittedAt',
+          'authorityAcknowledgedAt', 'authorityActionReportedAt',
+          'socialPublicationUrl', 'correctionOrTakedownNote',
+          'escalationLevel', 'nextFollowUpDate', 'overdueFollowUpAt', 'resolutionSummary',
+          'duplicateOfComplaintId', 'attachmentCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidComplaintId(data.complaintId)
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 180
+        && isValidId(data.categoryId) && data.categoryId.size() <= 64
+        && isValidId(data.subcategoryId) && data.subcategoryId.size() <= 64
+        && data.description is string && data.description.size() >= 15 && data.description.size() <= 4000
+        && data.originalLanguage in ['te', 'en', 'hi']
+        && data.urgency in ['low', 'medium', 'high', 'critical']
+        && data.zone is string && data.zone.size() >= 1 && data.zone.size() <= 80
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.constituency is string && data.constituency.size() >= 2 && data.constituency.size() <= 100
+        && data.mandal is string && data.mandal.size() >= 2 && data.mandal.size() <= 100
+        && data.villageLocality is string && data.villageLocality.size() >= 2 && data.villageLocality.size() <= 120
+        && (!('locality' in data) || (data.locality is string && data.locality.size() <= 120))
+        && (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90))
+        && (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180))
+        && isValidComplaintStatus(data.status)
+        && data.moderationStatus in ['pending', 'approved', 'rejected']
+        && (!('routingStatus' in data) || data.routingStatus in ['routed', 'unassigned', 'escalated'])
+        && data.isPublic is bool
+        && data.publicPublicationConsent is bool
+        && data.privacyConsent is bool
+        && isValidTrackingHash(data.trackingCodeHash)
+        && (!('assignedToUid' in data) || (data.assignedToUid is string && data.assignedToUid.size() <= 128))
+        && (!('assignedLeaderName' in data) || (data.assignedLeaderName is string && data.assignedLeaderName.size() <= 120))
+        && (!('assignedRole' in data) || (data.assignedRole is string && data.assignedRole.size() <= 40))
+        && (!('stateLeaderUid' in data) || (data.stateLeaderUid is string && data.stateLeaderUid.size() <= 128))
+        && (!('districtLeaderUid' in data) || (data.districtLeaderUid is string && data.districtLeaderUid.size() <= 128))
+        && (!('areaLeaderUid' in data) || (data.areaLeaderUid is string && data.areaLeaderUid.size() <= 128))
+        && (!('officialGovTrackRef' in data) || (data.officialGovTrackRef is string && data.officialGovTrackRef.size() <= 120))
+        && (!('officialGovDepartment' in data) || (data.officialGovDepartment is string && data.officialGovDepartment.size() <= 160))
+        && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
+        && (!('verifiedByUid' in data) || (data.verifiedByUid is string && data.verifiedByUid.size() <= 128))
+        && (!('verificationNotes' in data) || (data.verificationNotes is string && data.verificationNotes.size() <= 1500))
+        && (!('raisedWithAuthoritiesAt' in data) || data.raisedWithAuthoritiesAt is timestamp)
+        && (!('representationSubmittedAt' in data) || data.representationSubmittedAt is timestamp)
+        && (!('authorityAcknowledgedAt' in data) || data.authorityAcknowledgedAt is timestamp)
+        && (!('authorityActionReportedAt' in data) || data.authorityActionReportedAt is timestamp)
+        && (!('socialPublicationUrl' in data) || (data.socialPublicationUrl is string && data.socialPublicationUrl.size() <= 400))
+        && (!('correctionOrTakedownNote' in data) || (data.correctionOrTakedownNote is string && data.correctionOrTakedownNote.size() <= 1000))
+        && data.escalationLevel is int && data.escalationLevel >= 0 && data.escalationLevel <= 5
+        && (!('nextFollowUpDate' in data) || (data.nextFollowUpDate is string && data.nextFollowUpDate.size() <= 32))
+        && (!('overdueFollowUpAt' in data) || data.overdueFollowUpAt is timestamp)
+        && (!('resolutionSummary' in data) || (data.resolutionSummary is string && data.resolutionSummary.size() <= 2000))
+        && (!('duplicateOfComplaintId' in data) || (data.duplicateOfComplaintId is string && data.duplicateOfComplaintId.size() <= 32))
+        && data.attachmentCount is int && data.attachmentCount >= 0 && data.attachmentCount <= 10
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackingSnapshot(data) {
+      return data.keys().hasAll([
+          'complaintId', 'title', 'categoryId', 'district', 'mandal', 'villageLocality',
+          'status', 'moderationStatus', 'isPublic', 'urgency', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'complaintId', 'title', 'categoryId', 'district', 'mandal', 'villageLocality',
+          'status', 'moderationStatus', 'isPublic', 'urgency', 'assignedLeaderName',
+          'officialGovTrackRef', 'officialGovDepartment', 'socialPublicationUrl',
+          'latestUpdateMessage', 'resolutionSummary', 'createdAt', 'updatedAt'
+        ])
+        && isValidComplaintId(data.complaintId)
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 180
+        && isValidId(data.categoryId) && data.categoryId.size() <= 64
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.mandal is string && data.mandal.size() >= 2 && data.mandal.size() <= 100
+        && data.villageLocality is string && data.villageLocality.size() >= 2 && data.villageLocality.size() <= 120
+        && isValidComplaintStatus(data.status)
+        && data.moderationStatus in ['pending', 'approved', 'rejected']
+        && data.isPublic is bool
+        && data.urgency in ['low', 'medium', 'high', 'critical']
+        && (!('assignedLeaderName' in data) || (data.assignedLeaderName is string && data.assignedLeaderName.size() <= 120))
+        && (!('officialGovTrackRef' in data) || (data.officialGovTrackRef is string && data.officialGovTrackRef.size() <= 120))
+        && (!('officialGovDepartment' in data) || (data.officialGovDepartment is string && data.officialGovDepartment.size() <= 160))
+        && (!('socialPublicationUrl' in data) || (data.socialPublicationUrl is string && data.socialPublicationUrl.size() <= 400))
+        && (!('latestUpdateMessage' in data) || (data.latestUpdateMessage is string && data.latestUpdateMessage.size() <= 1000))
+        && (!('resolutionSummary' in data) || (data.resolutionSummary is string && data.resolutionSummary.size() <= 2000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateContact(data) {
+      return data.keys().hasAll([
+          'complaintId', 'citizenName', 'mobileNumber', 'otpVerified',
+          'privacyConsent', 'publicPublicationConsent', 'district', 'state', 'zone', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'complaintId', 'citizenName', 'mobileNumber', 'email', 'otpVerified',
+          'privacyConsent', 'publicPublicationConsent', 'district', 'state', 'zone', 'createdAt'
+        ])
+        && isValidComplaintId(data.complaintId)
+        && data.citizenName is string && data.citizenName.size() >= 2 && data.citizenName.size() <= 120
+        && data.mobileNumber is string && data.mobileNumber.size() >= 10 && data.mobileNumber.size() <= 16 && data.mobileNumber.matches('^[0-9+]{10,16}$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && data.otpVerified is bool
+        && data.privacyConsent is bool
+        && data.publicPublicationConsent is bool
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.zone is string && data.zone.size() >= 1 && data.zone.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPublication(data) {
+      return data.keys().hasAll([
+          'complaintId', 'title', 'categoryId', 'subcategoryId', 'publicDescription',
+          'state', 'district', 'mandal', 'villageLocality', 'urgency', 'status',
+          'publishedByUid', 'submittedAt', 'publishedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'complaintId', 'title', 'categoryId', 'subcategoryId', 'publicDescription',
+          'state', 'district', 'mandal', 'villageLocality', 'urgency', 'status',
+          'officialGovTrackRef', 'officialGovDepartment',
+          'verifiedAt', 'raisedWithAuthoritiesAt', 'representationSubmittedAt',
+          'authorityAcknowledgedAt', 'authorityActionReportedAt',
+          'socialPublicationUrl', 'correctionOrTakedownNote',
+          'latestPublicUpdate', 'resolutionSummary', 'publishedByUid', 'submittedAt', 'publishedAt', 'updatedAt'
+        ])
+        && isValidComplaintId(data.complaintId)
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 180
+        && isValidId(data.categoryId) && data.categoryId.size() <= 64
+        && isValidId(data.subcategoryId) && data.subcategoryId.size() <= 64
+        && data.publicDescription is string && data.publicDescription.size() >= 15 && data.publicDescription.size() <= 4000
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.mandal is string && data.mandal.size() >= 2 && data.mandal.size() <= 100
+        && data.villageLocality is string && data.villageLocality.size() >= 2 && data.villageLocality.size() <= 120
+        && data.urgency in ['low', 'medium', 'high', 'critical']
+        && isValidPublicStatus(data.status)
+        && (!('officialGovTrackRef' in data) || (data.officialGovTrackRef is string && data.officialGovTrackRef.size() <= 120))
+        && (!('officialGovDepartment' in data) || (data.officialGovDepartment is string && data.officialGovDepartment.size() <= 160))
+        && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
+        && (!('raisedWithAuthoritiesAt' in data) || data.raisedWithAuthoritiesAt is timestamp)
+        && (!('representationSubmittedAt' in data) || data.representationSubmittedAt is timestamp)
+        && (!('authorityAcknowledgedAt' in data) || data.authorityAcknowledgedAt is timestamp)
+        && (!('authorityActionReportedAt' in data) || data.authorityActionReportedAt is timestamp)
+        && (!('socialPublicationUrl' in data) || (data.socialPublicationUrl is string && data.socialPublicationUrl.size() <= 400))
+        && (!('correctionOrTakedownNote' in data) || (data.correctionOrTakedownNote is string && data.correctionOrTakedownNote.size() <= 1000))
+        && (!('latestPublicUpdate' in data) || (data.latestPublicUpdate is string && data.latestPublicUpdate.size() <= 1000))
+        && (!('resolutionSummary' in data) || (data.resolutionSummary is string && data.resolutionSummary.size() <= 2000))
+        && isValidId(data.publishedByUid)
+        && data.submittedAt is timestamp
+        && data.publishedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComplaintUpdate(data) {
+      return data.keys().hasAll(['id', 'complaintId', 'type', 'message', 'isPublic', 'authorName', 'authorRole', 'createdAt'])
+        && data.keys().hasOnly(['id', 'complaintId', 'type', 'fromStatus', 'toStatus', 'message', 'isPublic', 'officialRefNumber', 'officialDepartment', 'authorUid', 'authorName', 'authorRole', 'createdAt'])
+        && isValidId(data.id)
+        && isValidComplaintId(data.complaintId)
+        && data.type in ['submission', 'status_change', 'verification', 'cjp_followup', 'raised_publicly', 'official_gov_filing', 'official_response', 'info_request', 'escalation', 'resolution', 'reopen', 'correction_takedown', 'internal_note']
+        && (!('fromStatus' in data) || (data.fromStatus is string && data.fromStatus.size() <= 40))
+        && (!('toStatus' in data) || (data.toStatus is string && data.toStatus.size() <= 40))
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && data.isPublic is bool
+        && (!('officialRefNumber' in data) || (data.officialRefNumber is string && data.officialRefNumber.size() <= 120))
+        && (!('officialDepartment' in data) || (data.officialDepartment is string && data.officialDepartment.size() <= 160))
+        && (!('authorUid' in data) || (data.authorUid is string && data.authorUid.size() <= 128))
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAssignment(data) {
+      return data.keys().hasAll(['id', 'complaintId', 'assignedToUid', 'assignedToName', 'assignedRole', 'assignedByUid', 'assignedByName', 'state', 'district', 'createdAt'])
+        && data.keys().hasOnly(['id', 'complaintId', 'assignedToUid', 'assignedToName', 'assignedRole', 'assignedByUid', 'assignedByName', 'state', 'district', 'note', 'createdAt'])
+        && isValidId(data.id)
+        && isValidComplaintId(data.complaintId)
+        && isValidId(data.assignedToUid)
+        && data.assignedToName is string && data.assignedToName.size() >= 1 && data.assignedToName.size() <= 120
+        && data.assignedRole in ['national_admin', 'zone_leader', 'state_leader', 'district_leader', 'area_leader', 'social_media_team']
+        && isValidId(data.assignedByUid) && data.assignedByUid == request.auth.uid
+        && data.assignedByName is string && data.assignedByName.size() >= 1 && data.assignedByName.size() <= 120
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAttachment(data) {
+      return data.keys().hasAll(['id', 'complaintId', 'fileName', 'mimeType', 'sizeBytes', 'kind', 'storagePath', 'isPublicApproved', 'isResolutionEvidence', 'uploadedByType', 'createdAt'])
+        && data.keys().hasOnly(['id', 'complaintId', 'fileName', 'mimeType', 'sizeBytes', 'kind', 'storagePath', 'downloadUrl', 'isPublicApproved', 'isResolutionEvidence', 'uploadedByType', 'uploadedByUid', 'createdAt'])
+        && isValidId(data.id)
+        && isValidComplaintId(data.complaintId)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200
+        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'video/mp4', 'video/webm']
+        && data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 26214400
+        && data.kind in ['photo', 'document', 'video', 'resolution_evidence']
+        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 400
+        && (!('downloadUrl' in data) || (data.downloadUrl is string && data.downloadUrl.size() <= 1000))
+        && data.isPublicApproved is bool
+        && data.isResolutionEvidence is bool
+        && data.uploadedByType in ['citizen', 'leader']
+        && (!('uploadedByUid' in data) || (data.uploadedByUid is string && data.uploadedByUid.size() <= 128))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['id', 'nameTe', 'nameEn', 'nameHi', 'subcategories', 'active', 'sortOrder', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'nameTe', 'nameEn', 'nameHi', 'subcategories', 'active', 'sortOrder', 'updatedAt'])
+        && isValidId(data.id) && data.id.size() <= 64
+        && data.nameTe is string && data.nameTe.size() >= 1 && data.nameTe.size() <= 120
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 120
+        && data.nameHi is string && data.nameHi.size() >= 1 && data.nameHi.size() <= 120
+        && data.subcategories is list && data.subcategories.size() <= 20
+        && (data.subcategories.size() == 0 || data.subcategories[0] is map)
+        && data.active is bool
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidJhNotification(data) {
+      return data.keys().hasAll(['id', 'complaintId', 'eventType', 'recipientType', 'channel', 'titleTe', 'messageTe', 'titleEn', 'messageEn', 'deliveryStatus', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'complaintId', 'eventType', 'recipientType', 'recipientUid', 'channel', 'titleTe', 'messageTe', 'titleEn', 'messageEn', 'deliveryStatus', 'read', 'createdAt'])
+        && isValidId(data.id)
+        && isValidComplaintId(data.complaintId)
+        && data.eventType in ['submission_ack', 'publication_approved', 'assigned', 'status_changed', 'info_request', 'raised_with_authorities', 'govt_response', 'resolved', 'reopened', 'escalation_alert', 'deadline_approaching', 'overdue_alert']
+        && data.recipientType in ['citizen', 'leader']
+        && (!('recipientUid' in data) || (data.recipientUid is string && data.recipientUid.size() <= 128))
+        && data.channel in ['in_app', 'sms', 'whatsapp']
+        && data.titleTe is string && data.titleTe.size() >= 1 && data.titleTe.size() <= 160
+        && data.messageTe is string && data.messageTe.size() >= 1 && data.messageTe.size() <= 500
+        && data.titleEn is string && data.titleEn.size() >= 1 && data.titleEn.size() <= 160
+        && data.messageEn is string && data.messageEn.size() >= 1 && data.messageEn.size() <= 500
+        && data.deliveryStatus in ['queued', 'sent', 'skipped_unconfigured', 'failed']
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'complaintId', 'action', 'actorRole', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'complaintId', 'action', 'actorUid', 'actorEmail', 'actorRole', 'fromState', 'toState', 'details', 'createdAt'])
+        && isValidId(data.id)
+        && data.complaintId is string && data.complaintId.size() >= 1 && data.complaintId.size() <= 64
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128))
+        && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254))
+        && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 40
+        && (!('fromState' in data) || (data.fromState is string && data.fromState.size() <= 40))
+        && (!('toState' in data) || (data.toState is string && data.toState.size() <= 40))
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSetting(data) {
+      return data.keys().hasAll(['id', 'defaultLanguage', 'autoModerationRequired', 'maxAttachmentsPerComplaint', 'slaHoursLow', 'slaHoursMedium', 'slaHoursHigh', 'slaHoursCritical', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'defaultLanguage', 'autoModerationRequired', 'maxAttachmentsPerComplaint', 'slaHoursLow', 'slaHoursMedium', 'slaHoursHigh', 'slaHoursCritical', 'unacceptedEscalationHours', 'localFollowUpOverdueHours', 'districtFollowUpOverdueHours', 'updatedByUid', 'updatedAt'])
+        && isValidId(data.id) && data.id.size() <= 64
+        && data.defaultLanguage in ['te', 'en', 'hi']
+        && data.autoModerationRequired is bool
+        && data.maxAttachmentsPerComplaint is int && data.maxAttachmentsPerComplaint >= 1 && data.maxAttachmentsPerComplaint <= 10
+        && data.slaHoursLow is int && data.slaHoursLow >= 1 && data.slaHoursLow <= 720
+        && data.slaHoursMedium is int && data.slaHoursMedium >= 1 && data.slaHoursMedium <= 720
+        && data.slaHoursHigh is int && data.slaHoursHigh >= 1 && data.slaHoursHigh <= 720
+        && data.slaHoursCritical is int && data.slaHoursCritical >= 1 && data.slaHoursCritical <= 720
+        && (!('unacceptedEscalationHours' in data) || (data.unacceptedEscalationHours is int && data.unacceptedEscalationHours >= 1 && data.unacceptedEscalationHours <= 720))
+        && (!('localFollowUpOverdueHours' in data) || (data.localFollowUpOverdueHours is int && data.localFollowUpOverdueHours >= 1 && data.localFollowUpOverdueHours <= 720))
+        && (!('districtFollowUpOverdueHours' in data) || (data.districtFollowUpOverdueHours is int && data.districtFollowUpOverdueHours >= 1 && data.districtFollowUpOverdueHours <= 720))
+        && isValidId(data.updatedByUid) && data.updatedByUid == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDepartmentDirectoryEntry(data) {
+      return data.keys().hasAll([
+          'id', 'categoryId', 'state', 'departmentNameEn', 'departmentNameTe',
+          'authorityTitleEn', 'authorityTitleTe', 'grievanceScopeEn', 'grievanceScopeTe',
+          'requiredDocuments', 'instructionsTe', 'instructionsEn', 'verifiedDate', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'categoryId', 'subcategoryId', 'state', 'departmentNameEn', 'departmentNameTe',
+          'authorityTitleEn', 'authorityTitleTe', 'grievanceScopeEn', 'grievanceScopeTe',
+          'officialPortalUrl', 'officialHelpline', 'officialEmail', 'officialSocialHandles',
+          'requiredDocuments', 'instructionsTe', 'instructionsEn', 'verifiedDate', 'active', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.categoryId) && data.categoryId.size() <= 64
+        && (!('subcategoryId' in data) || (data.subcategoryId is string && data.subcategoryId.size() <= 64))
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.departmentNameEn is string && data.departmentNameEn.size() >= 2 && data.departmentNameEn.size() <= 160
+        && data.departmentNameTe is string && data.departmentNameTe.size() >= 2 && data.departmentNameTe.size() <= 160
+        && data.authorityTitleEn is string && data.authorityTitleEn.size() >= 2 && data.authorityTitleEn.size() <= 160
+        && data.authorityTitleTe is string && data.authorityTitleTe.size() >= 2 && data.authorityTitleTe.size() <= 160
+        && data.grievanceScopeEn is string && data.grievanceScopeEn.size() >= 5 && data.grievanceScopeEn.size() <= 500
+        && data.grievanceScopeTe is string && data.grievanceScopeTe.size() >= 5 && data.grievanceScopeTe.size() <= 500
+        && (!('officialPortalUrl' in data) || (data.officialPortalUrl is string && data.officialPortalUrl.size() <= 300))
+        && (!('officialHelpline' in data) || (data.officialHelpline is string && data.officialHelpline.size() <= 80))
+        && (!('officialEmail' in data) || (data.officialEmail is string && data.officialEmail.size() <= 180))
+        && (!('officialSocialHandles' in data) || (data.officialSocialHandles is list && data.officialSocialHandles.size() <= 8 && (data.officialSocialHandles.size() == 0 || data.officialSocialHandles[0] is map)))
+        && data.requiredDocuments is list && data.requiredDocuments.size() <= 10
+        && (data.requiredDocuments.size() == 0 || data.requiredDocuments[0] is string)
+        && data.instructionsTe is string && data.instructionsTe.size() >= 5 && data.instructionsTe.size() <= 1000
+        && data.instructionsEn is string && data.instructionsEn.size() >= 5 && data.instructionsEn.size() <= 1000
+        && data.verifiedDate is string && data.verifiedDate.size() >= 8 && data.verifiedDate.size() <= 32
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDepartmentFollowup(data) {
+      return data.keys().hasAll([
+          'id', 'complaintId', 'departmentName', 'officeName', 'contactDate', 'contactMethod',
+          'representationDetails', 'isPublic', 'recordedByUid', 'recordedByName', 'recordedByRole',
+          'zone', 'state', 'district', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'complaintId', 'departmentName', 'officeName', 'officerDesignation',
+          'contactDate', 'contactMethod', 'officialReferenceNumber', 'representationDetails',
+          'responseReceived', 'nextFollowUpDate', 'isPublic', 'recordedByUid', 'recordedByName',
+          'recordedByRole', 'zone', 'state', 'district', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidComplaintId(data.complaintId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 160
+        && data.officeName is string && data.officeName.size() >= 2 && data.officeName.size() <= 160
+        && (!('officerDesignation' in data) || (data.officerDesignation is string && data.officerDesignation.size() <= 120))
+        && data.contactDate is string && data.contactDate.size() >= 8 && data.contactDate.size() <= 32
+        && data.contactMethod in ['telephone', 'in_person', 'official_letter', 'email', 'govt_portal', 'social_media', 'other']
+        && (!('officialReferenceNumber' in data) || (data.officialReferenceNumber is string && data.officialReferenceNumber.size() <= 120))
+        && data.representationDetails is string && data.representationDetails.size() >= 5 && data.representationDetails.size() <= 2000
+        && (!('responseReceived' in data) || (data.responseReceived is string && data.responseReceived.size() <= 2000))
+        && (!('nextFollowUpDate' in data) || (data.nextFollowUpDate is string && data.nextFollowUpDate.size() <= 32))
+        && data.isPublic is bool
+        && isValidId(data.recordedByUid) && data.recordedByUid == request.auth.uid
+        && data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120
+        && data.recordedByRole is string && data.recordedByRole.size() >= 1 && data.recordedByRole.size() <= 40
+        && data.zone is string && data.zone.size() >= 1 && data.zone.size() <= 80
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSocialPost(data) {
+      return data.keys().hasAll([
+          'id', 'complaintId', 'categoryId', 'templateType', 'platform',
+          'contentTe', 'contentEn', 'taggedDepartmentName', 'taggedAccounts', 'approvedPhotoUrls',
+          'status', 'isFollowUp', 'approvalRequired', 'zone', 'state', 'district',
+          'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'complaintId', 'categoryId', 'templateType', 'platform',
+          'contentTe', 'contentEn', 'officialLetterDraft', 'taggedDepartmentName',
+          'taggedAccounts', 'approvedPhotoUrls', 'status', 'isFollowUp', 'approvalRequired',
+          'approvedByUid', 'approvedByName', 'publicationUrl', 'publishedChannel',
+          'submissionReference', 'publishedAt', 'zone', 'state', 'district',
+          'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidComplaintId(data.complaintId)
+        && isValidId(data.categoryId) && data.categoryId.size() <= 64
+        && data.templateType is string && data.templateType.size() >= 1 && data.templateType.size() <= 64
+        && data.platform in ['x', 'facebook', 'instagram', 'whatsapp_channel', 'youtube', 'other']
+        && data.contentTe is string && data.contentTe.size() >= 10 && data.contentTe.size() <= 3000
+        && data.contentEn is string && data.contentEn.size() >= 10 && data.contentEn.size() <= 3000
+        && (!('officialLetterDraft' in data) || (data.officialLetterDraft is string && data.officialLetterDraft.size() <= 4000))
+        && data.taggedDepartmentName is string && data.taggedDepartmentName.size() >= 2 && data.taggedDepartmentName.size() <= 180
+        && data.taggedAccounts is list && data.taggedAccounts.size() <= 10
+        && (data.taggedAccounts.size() == 0 || data.taggedAccounts[0] is string)
+        && data.approvedPhotoUrls is list && data.approvedPhotoUrls.size() <= 5
+        && (data.approvedPhotoUrls.size() == 0 || data.approvedPhotoUrls[0] is string)
+        && data.status in ['draft', 'awaiting_approval', 'approved', 'published', 'followup_draft', 'archived']
+        && data.isFollowUp is bool
+        && data.approvalRequired is bool
+        && (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128))
+        && (!('approvedByName' in data) || (data.approvedByName is string && data.approvedByName.size() <= 120))
+        && (!('publicationUrl' in data) || (data.publicationUrl is string && data.publicationUrl.size() <= 400))
+        && (!('publishedChannel' in data) || (data.publishedChannel is string && data.publishedChannel.size() <= 80))
+        && (!('submissionReference' in data) || (data.submissionReference is string && data.submissionReference.size() <= 120))
+        && (!('publishedAt' in data) || data.publishedAt is timestamp)
+        && data.zone is string && data.zone.size() >= 1 && data.zone.size() <= 80
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOfficialResponse(data) {
+      return data.keys().hasAll([
+          'id', 'complaintId', 'departmentName', 'authorityName', 'responseStage', 'responseDate',
+          'responseSummaryTe', 'responseSummaryEn', 'isPublic', 'independentlyVerified',
+          'recordedByUid', 'recordedByName', 'zone', 'state', 'district', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'complaintId', 'departmentName', 'authorityName', 'responseStage', 'responseDate',
+          'responseSummaryTe', 'responseSummaryEn', 'officialReferenceNumber', 'sourceUrl',
+          'isPublic', 'independentlyVerified', 'verifiedByUid',
+          'recordedByUid', 'recordedByName', 'zone', 'state', 'district', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidComplaintId(data.complaintId)
+        && data.departmentName is string && data.departmentName.size() >= 2 && data.departmentName.size() <= 180
+        && data.authorityName is string && data.authorityName.size() >= 2 && data.authorityName.size() <= 160
+        && data.responseStage in ['acknowledged', 'action_reported', 'resolved_verified', 'clarification']
+        && data.responseDate is string && data.responseDate.size() >= 8 && data.responseDate.size() <= 32
+        && data.responseSummaryTe is string && data.responseSummaryTe.size() >= 5 && data.responseSummaryTe.size() <= 2000
+        && data.responseSummaryEn is string && data.responseSummaryEn.size() >= 5 && data.responseSummaryEn.size() <= 2000
+        && (!('officialReferenceNumber' in data) || (data.officialReferenceNumber is string && data.officialReferenceNumber.size() <= 120))
+        && (!('sourceUrl' in data) || (data.sourceUrl is string && data.sourceUrl.size() <= 400))
+        && data.isPublic is bool
+        && data.independentlyVerified is bool
+        && (!('verifiedByUid' in data) || (data.verifiedByUid is string && data.verifiedByUid.size() <= 128))
+        && isValidId(data.recordedByUid) && data.recordedByUid == request.auth.uid
+        && data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 120
+        && data.zone is string && data.zone.size() >= 1 && data.zone.size() <= 80
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 80
+        && data.district is string && data.district.size() >= 2 && data.district.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll([
+          'id', 'titleTe', 'titleEn', 'descriptionTe', 'descriptionEn', 'categoryId',
+          'affectedStates', 'affectedDistricts', 'relatedComplaintCount',
+          'responsibleLeaderName', 'representationsCount', 'status', 'moderatorApproved',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'titleTe', 'titleEn', 'descriptionTe', 'descriptionEn', 'categoryId',
+          'affectedStates', 'affectedDistricts', 'relatedComplaintCount',
+          'responsibleLeaderUid', 'responsibleLeaderName', 'responsibleRole',
+          'representationsCount', 'governmentResponseSummary', 'latestPublicUpdate',
+          'status', 'moderatorApproved', 'approvedByUid', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.titleTe is string && data.titleTe.size() >= 4 && data.titleTe.size() <= 180
+        && data.titleEn is string && data.titleEn.size() >= 4 && data.titleEn.size() <= 180
+        && data.descriptionTe is string && data.descriptionTe.size() >= 10 && data.descriptionTe.size() <= 2500
+        && data.descriptionEn is string && data.descriptionEn.size() >= 10 && data.descriptionEn.size() <= 2500
+        && isValidId(data.categoryId) && data.categoryId.size() <= 64
+        && data.affectedStates is list && data.affectedStates.size() <= 10
+        && (data.affectedStates.size() == 0 || data.affectedStates[0] is string)
+        && data.affectedDistricts is list && data.affectedDistricts.size() <= 25
+        && (data.affectedDistricts.size() == 0 || data.affectedDistricts[0] is string)
+        && data.relatedComplaintCount is int && data.relatedComplaintCount >= 0 && data.relatedComplaintCount <= 10000
+        && (!('responsibleLeaderUid' in data) || (data.responsibleLeaderUid is string && data.responsibleLeaderUid.size() <= 128))
+        && data.responsibleLeaderName is string && data.responsibleLeaderName.size() >= 2 && data.responsibleLeaderName.size() <= 120
+        && (!('responsibleRole' in data) || (data.responsibleRole is string && data.responsibleRole.size() <= 40))
+        && data.representationsCount is int && data.representationsCount >= 0 && data.representationsCount <= 1000
+        && (!('governmentResponseSummary' in data) || (data.governmentResponseSummary is string && data.governmentResponseSummary.size() <= 1500))
+        && (!('latestPublicUpdate' in data) || (data.latestPublicUpdate is string && data.latestPublicUpdate.size() <= 1000))
+        && data.status in ['proposed', 'under_verification', 'approved', 'active', 'awaiting_govt_response', 'progress_recorded', 'completed', 'archived']
+        && data.moderatorApproved is bool
+        && (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128))
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCampaignComplaint(data) {
+      return data.keys().hasAll(['id', 'campaignId', 'complaintId', 'addedByUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'campaignId', 'complaintId', 'addedByUid', 'verificationNote', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.campaignId)
+        && isValidComplaintId(data.complaintId)
+        && isValidId(data.addedByUid) && data.addedByUid == request.auth.uid
+        && (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 400))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWeeklyReport(data) {
+      return data.keys().hasAll([
+          'id', 'weekLabel', 'periodStart', 'periodEnd',
+          'issuesReceived', 'issuesVerified', 'issuesAssigned',
+          'representationsSubmitted', 'officialResponsesReceived',
+          'issuesResolvedWithEvidence', 'issuesAwaitingAction',
+          'summaryTe', 'summaryEn', 'published', 'publishedByUid', 'publishedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'weekLabel', 'periodStart', 'periodEnd', 'scopeState', 'scopeDistrict',
+          'issuesReceived', 'issuesVerified', 'issuesAssigned',
+          'representationsSubmitted', 'officialResponsesReceived',
+          'issuesResolvedWithEvidence', 'issuesAwaitingAction',
+          'summaryTe', 'summaryEn', 'published', 'publishedByUid', 'publishedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.weekLabel is string && data.weekLabel.size() >= 3 && data.weekLabel.size() <= 80
+        && data.periodStart is string && data.periodStart.size() >= 8 && data.periodStart.size() <= 32
+        && data.periodEnd is string && data.periodEnd.size() >= 8 && data.periodEnd.size() <= 32
+        && (!('scopeState' in data) || (data.scopeState is string && data.scopeState.size() <= 80))
+        && (!('scopeDistrict' in data) || (data.scopeDistrict is string && data.scopeDistrict.size() <= 80))
+        && data.issuesReceived is int && data.issuesReceived >= 0
+        && data.issuesVerified is int && data.issuesVerified >= 0
+        && data.issuesAssigned is int && data.issuesAssigned >= 0
+        && data.representationsSubmitted is int && data.representationsSubmitted >= 0
+        && data.officialResponsesReceived is int && data.officialResponsesReceived >= 0
+        && data.issuesResolvedWithEvidence is int && data.issuesResolvedWithEvidence >= 0
+        && data.issuesAwaitingAction is int && data.issuesAwaitingAction >= 0
+        && data.summaryTe is string && data.summaryTe.size() >= 5 && data.summaryTe.size() <= 2000
+        && data.summaryEn is string && data.summaryEn.size() >= 5 && data.summaryEn.size() <= 2000
+        && data.published is bool
+        && isValidId(data.publishedByUid)
+        && data.publishedByName is string && data.publishedByName.size() >= 1 && data.publishedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // EXISTING CJP CONNECT COLLECTIONS
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isLeader());
+      allow list: if isSignedIn() && resource.data.active in [true, false] && isLeader();
+
+      allow create: if isSignedIn() && isValidId(userId) && isValidUser(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId && incoming().email == request.auth.token.email && (
+            (isBootstrappedAdmin() && incoming().role == 'national_admin') ||
+            (incoming().role == 'member' && incoming().helpdeskPermissions.size() == 0)
+          )) ||
+          isNationalAdmin()
+        );
+
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isNationalAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'helpdeskPermissions', 'zone', 'state', 'district', 'area', 'active', 'updatedAt'])) ||
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    match /org_hierarchy/{nodeId} {
+      allow get: if isValidId(nodeId) && isLeader();
+      allow list: if resource.data.level in ['national', 'zone', 'state', 'district', 'area'] && isLeader();
+      allow create: if isNationalAdmin() && isValidId(nodeId) && isValidOrgNode(incoming())
+        && incoming().id == nodeId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isNationalAdmin() && isValidId(nodeId) && isValidOrgNode(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'nameTe', 'leaderUid', 'leaderName', 'leaderRole', 'updatedAt']);
+      allow delete: if isNationalAdmin() && isValidId(nodeId);
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (existing().recipientUid == request.auth.uid || isNationalAdmin());
+      allow list: if isSignedIn() && resource.data.recipientUid == request.auth.uid;
+      allow create: if isLeader() && isValidId(notificationId) && isValidCjpNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isValidId(notificationId) && isValidCjpNotification(incoming())
+        && existing().recipientUid == request.auth.uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // JANATA HELPDESK NAMESPACED COLLECTIONS
+    // =========================================================================
+
+    match /jh_complaints/{complaintId} {
+      allow get: if isValidComplaintId(complaintId) && isLeader() && canAccessGeography(existing().zone, existing().state, existing().district);
+      allow list: if isLeader() && canAccessGeography(resource.data.zone, resource.data.state, resource.data.district);
+
+      allow create: if isValidComplaintId(complaintId) && isValidComplaint(incoming())
+        && incoming().complaintId == complaintId
+        && incoming().status == 'submitted'
+        && incoming().moderationStatus == 'pending'
+        && incoming().isPublic == false
+        && incoming().privacyConsent == true
+        && incoming().escalationLevel == 0
+        && !('assignedToUid' in incoming())
+        && !('assignedLeaderName' in incoming())
+        && !('assignedRole' in incoming())
+        && !('officialGovTrackRef' in incoming())
+        && !('officialGovDepartment' in incoming())
+        && !('verifiedAt' in incoming())
+        && !('verifiedByUid' in incoming())
+        && !('verificationNotes' in incoming())
+        && !('raisedWithAuthoritiesAt' in incoming())
+        && !('representationSubmittedAt' in incoming())
+        && !('authorityAcknowledgedAt' in incoming())
+        && !('authorityActionReportedAt' in incoming())
+        && !('socialPublicationUrl' in incoming())
+        && !('correctionOrTakedownNote' in incoming())
+        && !('resolutionSummary' in incoming())
+        && !('duplicateOfComplaintId' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidComplaintId(complaintId) && isValidComplaint(incoming())
+        && incoming().complaintId == existing().complaintId
+        && incoming().description == existing().description
+        && incoming().trackingCodeHash == existing().trackingCodeHash
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isLeader()
+        && canAccessGeography(existing().zone, existing().state, existing().district)
+        // Strict moderator-only gate for marking an issue verified
+        && (incoming().status != 'verified' || hasHelpdeskPermission('helpdesk_moderate'))
+        && (
+          (isNationalAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'moderationStatus', 'routingStatus', 'isPublic',
+            'assignedToUid', 'assignedLeaderName', 'assignedRole',
+            'stateLeaderUid', 'districtLeaderUid', 'areaLeaderUid',
+            'officialGovTrackRef', 'officialGovDepartment',
+            'verifiedAt', 'verifiedByUid', 'verificationNotes',
+            'raisedWithAuthoritiesAt', 'representationSubmittedAt',
+            'authorityAcknowledgedAt', 'authorityActionReportedAt',
+            'socialPublicationUrl', 'correctionOrTakedownNote',
+            'escalationLevel', 'nextFollowUpDate', 'overdueFollowUpAt', 'resolutionSummary',
+            'duplicateOfComplaintId', 'attachmentCount', 'updatedAt'
+          ])) ||
+          (hasHelpdeskPermission('helpdesk_moderate') && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'moderationStatus', 'isPublic', 'verifiedAt', 'verifiedByUid', 'verificationNotes',
+            'correctionOrTakedownNote', 'duplicateOfComplaintId', 'updatedAt'
+          ])) ||
+          (hasHelpdeskPermission('helpdesk_assign') && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'routingStatus', 'assignedToUid', 'assignedLeaderName', 'assignedRole',
+            'stateLeaderUid', 'districtLeaderUid', 'areaLeaderUid',
+            'escalationLevel', 'nextFollowUpDate', 'overdueFollowUpAt', 'updatedAt'
+          ])) ||
+          (hasHelpdeskPermission('helpdesk_update_status')
+            && existing().status != 'closed'
+            && incoming().status != 'closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'officialGovTrackRef', 'officialGovDepartment',
+              'raisedWithAuthoritiesAt', 'representationSubmittedAt',
+              'authorityAcknowledgedAt', 'authorityActionReportedAt',
+              'socialPublicationUrl', 'nextFollowUpDate', 'overdueFollowUpAt',
+              'resolutionSummary', 'attachmentCount', 'updatedAt'
+            ])) ||
+          (hasHelpdeskPermission('helpdesk_close') && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'resolutionSummary', 'correctionOrTakedownNote', 'updatedAt'
+          ])) ||
+          ((hasHelpdeskPermission('helpdesk_publish') || hasHelpdeskPermission('helpdesk_social_media')) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'isPublic', 'status', 'raisedWithAuthoritiesAt', 'socialPublicationUrl', 'officialGovDepartment', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if false;
+
+      match /tracking/{trackingHash} {
+        allow get: if isValidComplaintId(complaintId) && isValidTrackingHash(trackingHash);
+        allow list: if false;
+
+        allow create: if isValidComplaintId(complaintId) && isValidTrackingHash(trackingHash)
+          && isValidTrackingSnapshot(incoming())
+          && incoming().complaintId == complaintId
+          && incoming().status == 'submitted'
+          && incoming().moderationStatus == 'pending'
+          && incoming().isPublic == false
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/jh_complaints/$(complaintId));
+
+        allow update: if isValidComplaintId(complaintId) && isValidTrackingHash(trackingHash)
+          && isValidTrackingSnapshot(incoming())
+          && incoming().complaintId == existing().complaintId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isLeader()
+          && canAccessGeography(
+            get(/databases/$(database)/documents/jh_complaints/$(complaintId)).data.zone,
+            get(/databases/$(database)/documents/jh_complaints/$(complaintId)).data.state,
+            get(/databases/$(database)/documents/jh_complaints/$(complaintId)).data.district
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'moderationStatus', 'isPublic', 'assignedLeaderName',
+            'officialGovTrackRef', 'officialGovDepartment', 'socialPublicationUrl',
+            'latestUpdateMessage', 'resolutionSummary', 'updatedAt'
+          ]);
+
+        allow delete: if false;
+      }
+    }
+
+    match /jh_private_contacts/{complaintId} {
+      allow get: if isValidComplaintId(complaintId)
+        && isLeader()
+        && userProfile().role != 'social_media_team'
+        && canAccessGeography(existing().zone, existing().state, existing().district);
+      allow list: if false;
+
+      allow create: if isValidComplaintId(complaintId)
+        && isValidPrivateContact(incoming())
+        && incoming().complaintId == complaintId
+        && incoming().otpVerified == true
+        && incoming().privacyConsent == true
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/jh_complaints/$(complaintId));
+
+      allow update: if false;
+      allow delete: if isNationalAdmin() && isValidComplaintId(complaintId);
+    }
+
+    match /jh_publications/{complaintId} {
+      allow get: if isValidComplaintId(complaintId);
+      allow list: if isValidPublicStatus(resource.data.status);
+
+      allow create: if isValidComplaintId(complaintId)
+        && isValidPublication(incoming())
+        && incoming().complaintId == complaintId
+        && incoming().publishedByUid == request.auth.uid
+        && incoming().publishedAt == request.time
+        && incoming().updatedAt == request.time
+        && hasHelpdeskPermission('helpdesk_publish')
+        && canAccessGeography(
+          get(/databases/$(database)/documents/jh_complaints/$(complaintId)).data.zone,
+          incoming().state,
+          incoming().district
+        );
+
+      allow update: if isValidComplaintId(complaintId)
+        && isValidPublication(incoming())
+        && incoming().complaintId == existing().complaintId
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().publishedAt == existing().publishedAt
+        && incoming().updatedAt == request.time
+        && (hasHelpdeskPermission('helpdesk_publish') || hasHelpdeskPermission('helpdesk_update_status') || hasHelpdeskPermission('helpdesk_close') || hasHelpdeskPermission('helpdesk_social_media'))
+        && canAccessGeography(
+          get(/databases/$(database)/documents/jh_complaints/$(complaintId)).data.zone,
+          existing().state,
+          existing().district
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'officialGovTrackRef', 'officialGovDepartment',
+          'verifiedAt', 'raisedWithAuthoritiesAt', 'representationSubmittedAt',
+          'authorityAcknowledgedAt', 'authorityActionReportedAt',
+          'socialPublicationUrl', 'correctionOrTakedownNote',
+          'latestPublicUpdate', 'resolutionSummary', 'publicDescription', 'updatedAt'
+        ]);
+
+      allow delete: if isValidComplaintId(complaintId)
+        && hasHelpdeskPermission('helpdesk_publish')
+        && canAccessGeography(
+          get(/databases/$(database)/documents/jh_complaints/$(complaintId)).data.zone,
+          existing().state,
+          existing().district
+        );
+    }
+
+    match /jh_complaint_updates/{updateId} {
+      allow get: if isValidId(updateId) && (existing().isPublic == true || isLeader());
+      allow list: if resource.data.isPublic == true || isLeader();
+
+      allow create: if isValidId(updateId) && isValidComplaintUpdate(incoming())
+        && incoming().id == updateId
+        && incoming().createdAt == request.time
+        && (
+          (incoming().type == 'submission' && incoming().isPublic == true && incoming().authorRole == 'citizen'
+            && existsAfter(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId))) ||
+          (isLeader() && incoming().authorUid == request.auth.uid
+            && exists(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId)))
+        );
+
+      allow update, delete: if false;
+    }
+
+    match /jh_assignments/{assignmentId} {
+      allow get: if isValidId(assignmentId) && isLeader();
+      allow list: if isLeader() && resource.data.assignedRole in ['national_admin', 'zone_leader', 'state_leader', 'district_leader', 'area_leader', 'social_media_team'];
+      allow create: if isValidId(assignmentId) && isValidAssignment(incoming())
+        && incoming().id == assignmentId
+        && incoming().createdAt == request.time
+        && hasHelpdeskPermission('helpdesk_assign')
+        && exists(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId));
+      allow update, delete: if false;
+    }
+
+    match /jh_attachments/{attachmentId} {
+      allow get: if isValidId(attachmentId) && (existing().isPublicApproved == true || isLeader());
+      allow list: if resource.data.isPublicApproved == true || isLeader();
+
+      allow create: if isValidId(attachmentId) && isValidAttachment(incoming())
+        && incoming().id == attachmentId
+        && incoming().createdAt == request.time
+        && (
+          (incoming().uploadedByType == 'citizen'
+            && incoming().isPublicApproved == false
+            && incoming().isResolutionEvidence == false
+            && existsAfter(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId))) ||
+          (isLeader() && incoming().uploadedByType == 'leader'
+            && incoming().uploadedByUid == request.auth.uid
+            && exists(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId)))
+        );
+
+      allow update: if isValidId(attachmentId) && isValidAttachment(incoming())
+        && incoming().id == existing().id
+        && incoming().complaintId == existing().complaintId
+        && incoming().createdAt == existing().createdAt
+        && hasHelpdeskPermission('helpdesk_moderate')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isPublicApproved', 'isResolutionEvidence']);
+
+      allow delete: if isNationalAdmin() && isValidId(attachmentId);
+    }
+
+    match /jh_categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if resource.data.active in [true, false];
+      allow create: if isNationalAdmin() && isValidId(categoryId) && isValidCategory(incoming())
+        && incoming().id == categoryId
+        && incoming().updatedAt == request.time;
+      allow update: if isNationalAdmin() && isValidId(categoryId) && isValidCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nameTe', 'nameEn', 'nameHi', 'subcategories', 'active', 'sortOrder', 'updatedAt']);
+      allow delete: if isNationalAdmin() && isValidId(categoryId);
+    }
+
+    match /jh_notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isLeader();
+      allow list: if isLeader() && resource.data.recipientType in ['citizen', 'leader'];
+
+      allow create: if isValidId(notificationId) && isValidJhNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdAt == request.time
+        && (
+          (incoming().eventType == 'submission_ack' && incoming().recipientType == 'citizen'
+            && existsAfter(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId))) ||
+          isLeader()
+        );
+
+      allow update: if isValidId(notificationId) && isValidJhNotification(incoming())
+        && isLeader()
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'deliveryStatus']);
+
+      allow delete: if false;
+    }
+
+    match /jh_audit_logs/{logId} {
+      allow get: if isValidId(logId) && isLeader();
+      allow list: if isLeader() && resource.data.actorRole in ['citizen', 'national_admin', 'zone_leader', 'state_leader', 'district_leader', 'area_leader', 'social_media_team'];
+      allow create: if isValidId(logId) && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().createdAt == request.time
+        && (
+          (incoming().action == 'complaint_submitted' && incoming().actorRole == 'citizen'
+            && existsAfter(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId))) ||
+          (isLeader() && incoming().actorUid == request.auth.uid)
+        );
+      allow update, delete: if false;
+    }
+
+    match /jh_settings/{settingId} {
+      allow get: if isValidId(settingId) && isLeader();
+      allow list: if false;
+      allow create: if isNationalAdmin() && isValidId(settingId) && isValidSetting(incoming())
+        && incoming().id == settingId
+        && incoming().updatedAt == request.time;
+      allow update: if isNationalAdmin() && isValidId(settingId) && isValidSetting(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'defaultLanguage', 'autoModerationRequired', 'maxAttachmentsPerComplaint',
+          'slaHoursLow', 'slaHoursMedium', 'slaHoursHigh', 'slaHoursCritical',
+          'unacceptedEscalationHours', 'localFollowUpOverdueHours', 'districtFollowUpOverdueHours',
+          'updatedByUid', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // EXTENDED PUBLIC ACCOUNTABILITY COLLECTIONS
+    // =========================================================================
+
+    // Verified Government Department Guidance Directory & Official Social Accounts
+    match /jh_department_directory/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if resource.data.active in [true, false];
+      allow create: if isNationalAdmin() && isValidId(entryId) && isValidDepartmentDirectoryEntry(incoming())
+        && incoming().id == entryId
+        && incoming().updatedAt == request.time;
+      allow update: if isNationalAdmin() && isValidId(entryId) && isValidDepartmentDirectoryEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'categoryId', 'subcategoryId', 'state', 'departmentNameEn', 'departmentNameTe',
+          'authorityTitleEn', 'authorityTitleTe', 'grievanceScopeEn', 'grievanceScopeTe',
+          'officialPortalUrl', 'officialHelpline', 'officialEmail', 'officialSocialHandles',
+          'requiredDocuments', 'instructionsTe', 'instructionsEn', 'verifiedDate', 'active', 'updatedAt'
+        ]);
+      allow delete: if isNationalAdmin() && isValidId(entryId);
+    }
+
+    // Structured Government Department Follow-Up & Representation History
+    match /jh_department_followups/{followupId} {
+      allow get: if isValidId(followupId) && (existing().isPublic == true || isLeader());
+      allow list: if resource.data.isPublic == true || isLeader();
+      allow create: if isValidId(followupId) && isValidDepartmentFollowup(incoming())
+        && incoming().id == followupId
+        && incoming().createdAt == request.time
+        && isLeader()
+        && canAccessGeography(incoming().zone, incoming().state, incoming().district)
+        && exists(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId));
+      allow update, delete: if false;
+    }
+
+    // CJP Social Media Desk — Mandatory Human Approval Gate Before Publication
+    match /jh_social_posts/{postId} {
+      allow get: if isValidId(postId) && (
+        (existing().status == 'published' && 'approvedByUid' in existing()) ||
+        isLeader()
+      );
+      allow list: if resource.data.status == 'published' || isLeader();
+
+      allow create: if isValidId(postId) && isValidSocialPost(incoming())
+        && incoming().id == postId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (hasHelpdeskPermission('helpdesk_social_media') || hasHelpdeskPermission('helpdesk_publish') || hasHelpdeskPermission('helpdesk_update_status'))
+        && canAccessGeography(incoming().zone, incoming().state, incoming().district)
+        && exists(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId))
+        && (
+          // Drafts or awaiting_approval may be created by leaders or social media team
+          (incoming().status in ['draft', 'awaiting_approval', 'followup_draft'] && !('approvedByUid' in incoming())) ||
+          // Direct approved/published creation requires moderator or publisher authority
+          (incoming().status in ['approved', 'published']
+            && (hasHelpdeskPermission('helpdesk_moderate') || hasHelpdeskPermission('helpdesk_publish'))
+            && incoming().approvedByUid == request.auth.uid)
+        );
+
+      allow update: if isValidId(postId) && isValidSocialPost(incoming())
+        && incoming().id == existing().id
+        && incoming().complaintId == existing().complaintId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isLeader()
+        && canAccessGeography(existing().zone, existing().state, existing().district)
+        && (
+          // Approver / Publisher can approve, publish, or archive
+          ((hasHelpdeskPermission('helpdesk_moderate') || hasHelpdeskPermission('helpdesk_publish'))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'platform', 'contentTe', 'contentEn', 'officialLetterDraft', 'taggedDepartmentName',
+              'taggedAccounts', 'approvedPhotoUrls', 'status', 'approvedByUid', 'approvedByName',
+              'publicationUrl', 'publishedChannel', 'submissionReference', 'publishedAt', 'updatedAt'
+            ])
+            && (incoming().status != 'published' || ('approvedByUid' in incoming() && incoming().approvedByUid is string))) ||
+          // Social media team can edit drafts, submit for approval, or record publication URL ONLY after approvedByUid is set
+          (hasHelpdeskPermission('helpdesk_social_media')
+            && (
+              (existing().status in ['draft', 'awaiting_approval', 'followup_draft']
+                && incoming().status in ['draft', 'awaiting_approval', 'followup_draft']
+                && !('approvedByUid' in incoming())
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'platform', 'contentTe', 'contentEn', 'officialLetterDraft', 'taggedDepartmentName',
+                  'taggedAccounts', 'approvedPhotoUrls', 'status', 'updatedAt'
+                ])) ||
+              (existing().status == 'approved'
+                && 'approvedByUid' in existing()
+                && incoming().approvedByUid == existing().approvedByUid
+                && incoming().status == 'published'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'publicationUrl', 'publishedChannel', 'submissionReference', 'publishedAt', 'updatedAt'
+                ]))
+            ))
+        );
+
+      allow delete: if isNationalAdmin() && isValidId(postId);
+    }
+
+    // Government Official Responses — Distinguishing Acknowledged vs Action Reported vs Verified Resolved
+    match /jh_official_responses/{responseId} {
+      allow get: if isValidId(responseId) && (existing().isPublic == true || isLeader());
+      allow list: if resource.data.isPublic == true || isLeader();
+
+      allow create: if isValidId(responseId) && isValidOfficialResponse(incoming())
+        && incoming().id == responseId
+        && incoming().createdAt == request.time
+        && isLeader()
+        && canAccessGeography(incoming().zone, incoming().state, incoming().district)
+        && exists(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId))
+        // Independently verified resolution requires moderator/close authority
+        && (incoming().independentlyVerified == false || hasHelpdeskPermission('helpdesk_moderate') || hasHelpdeskPermission('helpdesk_close'));
+
+      allow update, delete: if false;
+    }
+
+    // CJP Public Campaigns — Moderator Approval Required Before Public Visibility
+    match /jh_campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && (
+        (existing().moderatorApproved == true && existing().status in ['approved', 'active', 'awaiting_govt_response', 'progress_recorded', 'completed']) ||
+        isLeader()
+      );
+      allow list: if (resource.data.moderatorApproved == true && resource.data.status in ['approved', 'active', 'awaiting_govt_response', 'progress_recorded', 'completed']) || isLeader();
+
+      allow create: if isValidId(campaignId) && isValidCampaign(incoming())
+        && incoming().id == campaignId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isLeader()
+        && (
+          (incoming().moderatorApproved == false && incoming().status in ['proposed', 'under_verification']) ||
+          (hasHelpdeskPermission('helpdesk_moderate') && hasHelpdeskPermission('helpdesk_publish'))
+        );
+
+      allow update: if isValidId(campaignId) && isValidCampaign(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isLeader()
+        && (
+          (isNationalAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'titleTe', 'titleEn', 'descriptionTe', 'descriptionEn', 'affectedStates', 'affectedDistricts',
+            'relatedComplaintCount', 'responsibleLeaderUid', 'responsibleLeaderName', 'responsibleRole',
+            'representationsCount', 'governmentResponseSummary', 'latestPublicUpdate',
+            'status', 'moderatorApproved', 'approvedByUid', 'updatedAt'
+          ])) ||
+          (hasHelpdeskPermission('helpdesk_moderate') && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'moderatorApproved', 'approvedByUid', 'latestPublicUpdate', 'updatedAt'
+          ])) ||
+          (hasHelpdeskPermission('helpdesk_update_status')
+            && existing().status != 'archived'
+            && incoming().moderatorApproved == existing().moderatorApproved
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'relatedComplaintCount', 'representationsCount', 'governmentResponseSummary',
+              'latestPublicUpdate', 'status', 'updatedAt'
+            ]))
+        );
+
+      allow delete: if isNationalAdmin() && isValidId(campaignId);
+    }
+
+    // Verified Complaints linked to Campaigns
+    match /jh_campaign_complaints/{linkId} {
+      allow get: if isValidId(linkId);
+      allow list: if resource.data.campaignId is string;
+      allow create: if isValidId(linkId) && isValidCampaignComplaint(incoming())
+        && incoming().id == linkId
+        && incoming().createdAt == request.time
+        && hasHelpdeskPermission('helpdesk_moderate')
+        && exists(/databases/$(database)/documents/jh_campaigns/$(incoming().campaignId))
+        && exists(/databases/$(database)/documents/jh_complaints/$(incoming().complaintId));
+      allow update: if false;
+      allow delete: if isNationalAdmin() && isValidId(linkId);
+    }
+
+    // Weekly CJP Public Issue Programme Reports
+    match /jh_weekly_reports/{reportId} {
+      allow get: if isValidId(reportId) && (existing().published == true || isLeader());
+      allow list: if resource.data.published == true || isLeader();
+      allow create: if isValidId(reportId) && isValidWeeklyReport(incoming())
+        && incoming().id == reportId
+        && incoming().publishedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isNationalAdmin() || hasHelpdeskPermission('helpdesk_publish'));
+      allow update: if isValidId(reportId) && isValidWeeklyReport(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isNationalAdmin() || hasHelpdeskPermission('helpdesk_publish'))
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'summaryTe', 'summaryEn', 'published', 'updatedAt'
+        ]);
+      allow delete: if isNationalAdmin() && isValidId(reportId);
+    }
+  }
+}

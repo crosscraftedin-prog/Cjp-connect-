@@ -1,0 +1,6 @@
+{
+  "name": "CJP Connect — Janata Helpdesk",
+  "description": "Public Citizen Grievance Redressal Module integrated within the CJP Connect platform, featuring Telugu-first reporting, independent citizen OTP verification, 12-stage workflow tracking, and hierarchical RBAC administration.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

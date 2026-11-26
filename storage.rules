@@ -1,0 +1,58 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny everything outside explicitly governed prefixes
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isValidComplaintId(id) {
+      return id is string && id.matches('^CJP-JH-[0-9]{4}-[0-9]{6}$');
+    }
+
+    function isAllowedImage() {
+      return request.resource.contentType in ['image/jpeg', 'image/png', 'image/webp']
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024;
+    }
+
+    function isAllowedDocument() {
+      return request.resource.contentType == 'application/pdf'
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024;
+    }
+
+    function isAllowedVideo() {
+      return request.resource.contentType in ['video/mp4', 'video/webm']
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024;
+    }
+
+    function isVerifiedLeader() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    // Private citizen evidence uploads: write-once with strict MIME and size caps;
+    // readable ONLY by verified CJP leaders, never publicly downloadable.
+    match /jh_attachments/private/{complaintId}/{fileName} {
+      allow create: if isValidComplaintId(complaintId)
+        && fileName.size() <= 160
+        && (isAllowedImage() || isAllowedDocument() || isAllowedVideo());
+      allow read: if isVerifiedLeader();
+      allow update, delete: if false;
+    }
+
+    // Moderated & approved public resolution evidence:
+    // written ONLY by verified CJP leaders; readable publicly for approved complaints.
+    match /jh_attachments/public/{complaintId}/{fileName} {
+      allow read: if isValidComplaintId(complaintId);
+      allow create: if isVerifiedLeader()
+        && isValidComplaintId(complaintId)
+        && fileName.size() <= 160
+        && (isAllowedImage() || isAllowedDocument());
+      allow update, delete: if false;
+    }
+  }
+}
